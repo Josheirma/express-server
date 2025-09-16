@@ -15,10 +15,10 @@ export interface User {
 // }
 
 // Sample in-memory users array
-export const users: User[] = [
+export const mockDBUsers: User[] = [
   {
-    username: 'testuser',
-    password: bcrypt.hashSync('password123', 10),
+    username: 'test',
+    password: bcrypt.hashSync('test', 10),
     role: "admin"
   }
 ];

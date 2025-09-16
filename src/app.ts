@@ -3,7 +3,13 @@ import session from 'express-session';
 import passport from 'passport';
 import { Strategy as LocalStrategy } from 'passport-local';
 import bcrypt from 'bcryptjs';
-import { AuthenticatedRequest, users, User } from './users.js';
+import { /*AuthenticatedRequest,*/ mockDBUsers } from './users.js';
+
+export async function hashPassword(plainPassword: string): Promise<string> {
+  const saltRounds = 10; // adjust for security/performance
+  const hashed = await bcrypt.hash(plainPassword, saltRounds);
+  return hashed;
+}
 
 
 const app = express();
@@ -28,7 +34,7 @@ app.use(passport.session());
 // ---------------- Passport Strategy ----------------
 passport.use(new LocalStrategy(
   (username: string, password: string, done) => {
-    const user = users.find(u => u.username === username);
+    const user = mockDBUsers.find(u => u.username === username);
     if (!user) return done(null, false, { message: 'Incorrect username.' });
 
     bcrypt.compare(password, user.password, (err, result) => {
@@ -43,6 +49,7 @@ passport.use(new LocalStrategy(
   }
 ));
 
+
 // ---------------- Serialization ----------------
 //called at end of localstrategy
 //holds one value : username, after login
@@ -52,7 +59,9 @@ passport.serializeUser((user: Express.User, done: (err: any, id?: string) => voi
 
 //called on every request - gets a cookie and from it all info with id
 passport.deserializeUser((username: string, done: (err: any, user?: Express.User | false) => void) => {
-  const user = users.find(u => u.username === username);
+  
+  const user = mockDBUsers.find(u => u.username === username);
+  //attaches user to req object on evry resource use
   done(null, user || false); // hydrate session with full user
 });
 // ---------------- Middleware ----------------
@@ -90,13 +99,35 @@ app.get('/login', (req: Request, res: Response) => {
 // Login submission
 app.post('/login',
   passport.authenticate('local', {
-    successRedirect: '/dashboard',
+    //successRedirect: '/dashboard',
+    successRedirect: '/changepassword',
     failureRedirect: '/login',
     failureFlash: false
   })
 );
 
-//what I made
+
+app.get("/changepassword", ensureAuthenticated, (req, res) => {
+  res.render("changepassword", { user: req.user });
+});
+
+//from form
+app.post("/changepassword", async (req, res) => {
+  const { username, password1, password2 } = req.body;
+  
+  const user = mockDBUsers.find(u => u.username === username);
+  if (!user) return res.redirect("/changepassword");
+  
+  if (password1 !== password2) return res.redirect("/changepassword");
+
+  const hashed = await hashPassword(password1);
+  
+
+  return res.render("dashboard", { user });
+  
+  
+});
+
 app.get("/admin", ensureAuthenticated, requireRole("admin"), (req, res) => {
   res.send("Welcome Admin!");
 });
