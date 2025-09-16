@@ -114,18 +114,14 @@ app.get("/changepassword", ensureAuthenticated, (req, res) => {
 //from form
 app.post("/changepassword", async (req, res) => {
   const { username, password1, password2 } = req.body;
-  
   const user = mockDBUsers.find(u => u.username === username);
   if (!user) return res.redirect("/changepassword");
-  
   if (password1 !== password2) return res.redirect("/changepassword");
-
+  //for later database use
   const hashed = await hashPassword(password1);
-  
-
+  //save to mockdbusers untill db is created.
+  user.password = hashed;
   return res.render("dashboard", { user });
-  
-  
 });
 
 app.get("/admin", ensureAuthenticated, requireRole("admin"), (req, res) => {
