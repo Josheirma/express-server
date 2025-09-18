@@ -1,151 +1,173 @@
-import express, { Request, Response, NextFunction } from 'express';
-import session from 'express-session';
-import passport from 'passport';
-import { Strategy as LocalStrategy } from 'passport-local';
-import bcrypt from 'bcryptjs';
-import { /*AuthenticatedRequest,*/ mockDBUsers } from './users.js';
+//run:
+//node dist/app.js
+//localhost:3000/login
 
-export async function hashPassword(plainPassword: string): Promise<string> {
-  const saltRounds = 10; // adjust for security/performance
-  const hashed = await bcrypt.hash(plainPassword, saltRounds);
-  return hashed;
-}
+//login goes to change password, should go to dashboard, review and remove changepassword - do a push
+// src/server.ts
+import express, { Request, Response, NextFunction } from "express";
+import session from "express-session";
+import bodyParser from "body-parser";
+import passport from "passport";
+import { Strategy as LocalStrategy } from "passport-local";
+import crypto from "crypto";
+import nodemailer from "nodemailer";
+import dotenv from "dotenv";
+import bcrypt from "bcryptjs";
+import { mockDBUsers } from "./mockDBUsers.js"; // now just mockDBUsers
 
+dotenv.config();
 
 const app = express();
-
-// Set EJS as template engine
-app.set('view engine', 'ejs');
-
-// Parse form data
-app.use(express.urlencoded({ extended: false }));
-
-// Session middleware
-app.use(session({
-  secret: 'your-secret-key',
-  resave: false,
-  saveUninitialized: false
-}));
-
-// Initialize Passport
+app.use(bodyParser.urlencoded({ extended: true }));
+app.use(session({ secret: "secret", resave: false, saveUninitialized: false }));
 app.use(passport.initialize());
 app.use(passport.session());
+app.set("view engine", "ejs");
 
-// ---------------- Passport Strategy ----------------
-passport.use(new LocalStrategy(
-  (username: string, password: string, done) => {
+// ---------------- TypeScript typing for req.user ----------------
+export interface AuthenticatedRequest extends Request {
+  user?: typeof mockDBUsers[number]; // type of a single user in mockDBUsers
+}
+
+// ---------------- Helpers ----------------
+function safeUser(user: typeof mockDBUsers[number]) {
+  const { password, ...rest } = user;
+  return rest;
+}
+
+function ensureAuthenticated(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (req.isAuthenticated()) return next();
+  res.redirect("/login");
+}
+
+// ---------------- Passport ----------------
+passport.use(
+  new LocalStrategy((username, password, done) => {
     const user = mockDBUsers.find(u => u.username === username);
-    if (!user) return done(null, false, { message: 'Incorrect username.' });
+    if (!user) return done(null, false);
 
-    bcrypt.compare(password, user.password, (err, result) => {
-      if (err) return done(err);
-      if (result) return done(null, user);
-      //on these dones, serialization is called automatically
-      //one(null, user) → Passport considers login successful, attaches user to the session.
-      //done(null, false) → Passport considers login failed, no session is created.
-      //done(err) → Passport stops and treats it as a server error.
-      return done(null, false, { message: 'Incorrect password.' });
-    });
-  }
-));
-
-
-// ---------------- Serialization ----------------
-//called at end of localstrategy
-//holds one value : username, after login
-passport.serializeUser((user: Express.User, done: (err: any, id?: string) => void) => {
-  done(null, user.username); // only store username in session
-});
-
-//called on every request - gets a cookie and from it all info with id
-passport.deserializeUser((username: string, done: (err: any, user?: Express.User | false) => void) => {
-  
-  const user = mockDBUsers.find(u => u.username === username);
-  //attaches user to req object on evry resource use
-  done(null, user || false); // hydrate session with full user
-});
-// ---------------- Middleware ----------------
-function ensureAuthenticated(req: Request, res: Response, next: NextFunction) {
-  if (req.isAuthenticated && req.isAuthenticated()) return next();
-  res.redirect('/login');
-}
-
-// Middleware factory - what i made
-export function requireRole(role: "user" | "admin") {
-  return (
-    //the object is appended to the th Request Object
-    req: Request & { user?: { username: string; role: "user" | "admin" } },
-    res: Response,
-    next: NextFunction
-  ) => {
-    if (!req.user) return res.status(401).send("Not authenticated");
-    if (req.user.role !== role) return res.status(403).send("Forbidden");
-    next();
-  };
-}
-
-// ---------------- Routes ----------------
-
-// Home page
-app.get('/', (req: Request, res: Response) => {
-  res.render('home');
-});
-
-// Login page
-app.get('/login', (req: Request, res: Response) => {
-  res.render('login');
-});
-
-// Login submission
-app.post('/login',
-  passport.authenticate('local', {
-    //successRedirect: '/dashboard',
-    successRedirect: '/changepassword',
-    failureRedirect: '/login',
-    failureFlash: false
+    const match = bcrypt.compareSync(password, user.password);
+    if (match) return done(null, user);
+    return done(null, false);
   })
 );
 
-
-app.get("/changepassword", ensureAuthenticated, (req, res) => {
-  res.render("changepassword", { user: req.user });
-});
-
-//from form
-app.post("/changepassword", async (req, res) => {
-  const { username, password1, password2 } = req.body;
+passport.serializeUser((user: typeof mockDBUsers[number], done) => done(null, user.username));
+passport.deserializeUser((username: string, done) => {
   const user = mockDBUsers.find(u => u.username === username);
-  if (!user) return res.redirect("/changepassword");
-  if (password1 !== password2) return res.redirect("/changepassword");
-  //for later database use
-  const hashed = await hashPassword(password1);
-  //save to mockdbusers untill db is created.
-  user.password = hashed;
-  return res.render("dashboard", { user });
+  done(null, user || false);
 });
 
-app.get("/admin", ensureAuthenticated, requireRole("admin"), (req, res) => {
-  res.send("Welcome Admin!");
+// ---------------- Routes ----------------
+
+// Login
+app.get("/login", (req: Request, res: Response) => res.render("login"));
+
+app.post(
+  "/login",
+  passport.authenticate("local", { failureRedirect: "/login" }),
+  (req: Request, res: Response) => res.redirect("/changepassword")
+);
+
+// Dashboard
+app.get("/dashboard", ensureAuthenticated, (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  res.render("dashboard", { user: safeUser(user) });
 });
 
-// Dashboard (protected)
-app.get('/dashboard', ensureAuthenticated, (req: Request, res: Response) => {
-  if (req.user?.role === "admin") {
-     res.redirect("/admin"); // automatically go to admin
-  }else{
-  res.render('dashboard', { user: req.user });
+// Change Password
+app.get("/changepassword", ensureAuthenticated, (req: AuthenticatedRequest, res: Response) => {
+  res.render("changepassword", { user: safeUser(req.user!) });
+});
+
+app.post("/changepassword", ensureAuthenticated, (req: AuthenticatedRequest, res: Response) => {
+  const { password1, password2 } = req.body;
+  const user = mockDBUsers.find(u => u.username === req.user?.username);
+  if (!user || password1 !== password2) return res.redirect("/changepassword");
+
+  user.password = bcrypt.hashSync(password1, 10);
+  res.render("dashboard", { user: safeUser(user) });
+});
+
+// Forgot Password
+const resetTokens: { [token: string]: string } = {};
+
+app.get("/forgot-password", (req: Request, res: Response) => res.render("forgot-password"));
+
+app.post("/forgot-password", async (req: Request, res: Response) => {
+  const { username } = req.body;
+  const user = mockDBUsers.find(u => u.username === username);
+  if (!user) return res.send("No user found");
+
+  const token = crypto.randomBytes(32).toString("hex");
+  resetTokens[token] = user.username;
+
+  let transporter;
+
+  if (process.env.MAIL_PROVIDER === "gmail") {
+    transporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: {
+        user: process.env.GMAIL_USER,
+        pass: process.env.GMAIL_PASS, // App password
+      },
+    });
+  } else {
+    const testAccount = await nodemailer.createTestAccount();
+    transporter = nodemailer.createTransport({
+      host: "smtp.ethereal.email",
+      port: 587,
+      auth: {
+        user: testAccount.user,
+        pass: testAccount.pass,
+      },
+    });
+  }
+
+  const resetLink = `http://localhost:3000/reset-password?token=${token}`;
+  const info = await transporter.sendMail({
+    from: `"My App" <${process.env.GMAIL_USER || "no-reply@test.com"}>`,
+    to: user.username,
+    subject: "Password Reset",
+    html: `<a href="${resetLink}">Reset Password</a>`,
+  });
+
+  if (process.env.MAIL_PROVIDER === "gmail") {
+    res.send("Password reset email sent! Check your inbox.");
+  } else {
+    console.log("Preview URL:", nodemailer.getTestMessageUrl(info));
+    //res.send(`Password reset email sent! Preview: ${nodemailer.getTestMessageUrl(info)}`);
   }
 });
 
-// Logout
-app.get('/logout', (req: Request, res: Response, next: NextFunction) => {
-  req.logout(err => {
-    if (err) return next(err);
-    res.redirect('/');
-  });
+// Reset Password
+app.get("/reset-password", (req: Request, res: Response) => {
+  const { token } = req.query;
+  if (!token || !resetTokens[token as string]) return res.send("Invalid token");
+  res.render("reset-password", { token });
 });
 
-// Start server
-app.listen(3000, () => {
-  console.log('Server running on http://localhost:3000');
+app.post("/reset-password", (req: Request, res: Response) => {
+  const { token, password1, password2 } = req.body;
+  const username = resetTokens[token];
+  if (!username || password1 !== password2) return res.redirect(`/reset-password?token=${token}`);
+
+  const user = mockDBUsers.find(u => u.username === username);
+  if (!user) return res.redirect(`/reset-password?token=${token}`);
+
+  mockDBUsers[0].password = user.password;
+  user.password = bcrypt.hashSync(password1, 10);
+  delete resetTokens[token];
+  //save in database here!
+  
+  //res.send("Password successfully reset! You can now log in.");
+  res.render("login");
 });
+
+// Logout
+app.get("/logout", (req: AuthenticatedRequest, res: Response) => {
+  req.logout(() => res.redirect("/login"));
+});
+
+// ---------------- Start Server ----------------
+app.listen(3000, () => console.log("Server running on http://localhost:3000"));

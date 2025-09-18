@@ -1,5 +1,5 @@
 // Extend the built-in Express.User interface to include our custom User fields
-import { User as AppUser } from "../users";
+import { User as AppUser } from "../mockDBUsers";
 
 declare global {
   namespace Express {
