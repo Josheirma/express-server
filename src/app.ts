@@ -66,7 +66,7 @@ app.get("/login", (req: Request, res: Response) => res.render("login"));
 app.post(
   "/login",
   passport.authenticate("local", { failureRedirect: "/login" }),
-  (req: Request, res: Response) => res.redirect("/changepassword")
+  (req: Request, res: Response) => res.redirect("/dashboard")
 );
 
 // Dashboard
@@ -80,14 +80,14 @@ app.get("/changepassword", ensureAuthenticated, (req: AuthenticatedRequest, res:
   res.render("changepassword", { user: safeUser(req.user!) });
 });
 
-app.post("/changepassword", ensureAuthenticated, (req: AuthenticatedRequest, res: Response) => {
-  const { password1, password2 } = req.body;
-  const user = mockDBUsers.find(u => u.username === req.user?.username);
-  if (!user || password1 !== password2) return res.redirect("/changepassword");
+// app.post("/changepassword", ensureAuthenticated, (req: AuthenticatedRequest, res: Response) => {
+//   const { password1, password2 } = req.body;
+//   const user = mockDBUsers.find(u => u.username === req.user?.username);
+//   if (!user || password1 !== password2) return res.redirect("/changepassword");
 
-  user.password = bcrypt.hashSync(password1, 10);
-  res.render("dashboard", { user: safeUser(user) });
-});
+//   user.password = bcrypt.hashSync(password1, 10);
+//   res.render("dashboard", { user: safeUser(user) });
+// });
 
 // Forgot Password
 const resetTokens: { [token: string]: string } = {};
